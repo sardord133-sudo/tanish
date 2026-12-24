@@ -40,8 +40,6 @@ PORT = int(os.getenv("PORT") or "10000")
 
 NAME = "TANISHAMIZMI?"
 MIN_AGE = 18
-START_POINTS = 5        # yangi foydalanuvchiga beriladigan ball
-REF_POINTS = 5          # har bir taklif qilingan do'st uchun ball
 AUTO_BAN_REPORTS = 3    # 7 kunda shuncha har xil odam shikoyat qilsa, 24 soatga blok
 REMATCH_PAUSE = 300     # bir odam bilan qayta uchrashmaslik vaqti (soniya)
 FOREVER = 4102444800    # 2100-yil
@@ -58,7 +56,7 @@ REASONS = {"spam": "Reklama / spam", "rude": "Haqorat, odobsizlik",
 B_FIND = "🎲 Suhbatdosh topish"
 B_FILTER = "🎯 Filtr bilan topish"
 B_ME = "👤 Profilim"
-B_REF = "🎁 Do'st taklif qilish"
+B_REF = "👥 Do'st taklif qilish"
 B_RULES = "📜 Qoidalar"
 B_CANCEL = "❌ Qidiruvni to'xtatish"
 B_NEXT = "⏭ Keyingisi"
@@ -77,6 +75,19 @@ RULES = (
 )
 
 
+BIO = (
+    "Yangi odam bilan gaplashgingiz keldimi? 💬\n\n"
+    "Tugmani bosing, bot sizga suhbatdosh topadi. "
+    "Ismingiz va username'ingiz unga ko'rinmaydi.\n\n"
+    "🎲 Tasodifiy suhbatdosh\n"
+    "🎯 Jins, yosh va viloyat bo'yicha qidirish\n"
+    "🚩 Yoqmagan odamga shikoyat qilish\n🆓 Hammasi bepul\n\n"
+    "🔞 Faqat 18 yoshdan kattalar uchun.\n\n"
+    "Boshlash uchun START ni bosing 👇"
+)
+SHORT_BIO = "Anonim suhbat, yangi tanishlar 💬 Ismingiz ko'rinmaydi. Tugmani bosing va gaplashing. Faqat 18+"
+
+
 # ---------------------------------------------------------------- ma'lumotlar
 
 @dataclass(eq=False)
@@ -88,7 +99,7 @@ class User:
     age: int | None = None
     region: int | None = None
     underage: bool = False
-    points: int = START_POINTS
+    points: int = 0                # eski ustun, ishlatilmaydi
     ref_by: int | None = None
     ref_paid: bool = False
     refs: int = 0
@@ -242,10 +253,9 @@ def filter_view(u: User):
         [(mark(u.f_age == i, f"{a}–{b}" if b < 99 else f"{a}+"), f"fa:{i}") for i, (a, b) in enumerate(AGES)],
         [(mark(u.f_age is None, "Yosh farqi yo'q"), "fa:-")],
         [(f"📍 Viloyat: {reg}", "fr:list")],
-        [("🔎 Qidirish (1 ball)", "fgo")],
+        [("🔎 Qidirish", "fgo")],
     )
-    return (f"🎯 <b>Kimni qidiramiz?</b>\n\nBallaringiz: <b>{u.points}</b>\n"
-            "Ball faqat suhbatdosh topilganda yechiladi."), kb
+    return "🎯 <b>Kimni qidiramiz?</b>\n\nTanlang va «Qidirish» ni bosing. Hammasi bepul.", kb
 
 
 def about(u: User) -> str:
@@ -327,8 +337,6 @@ async def try_match(bot: Bot, u: User) -> bool:
             waiting.pop(x.id, None)
             x.partner, x.waiting_since = y.id, 0
             x.sent.clear()
-            if x.use_filter:
-                x.points = max(0, x.points - 1)
         await save(u, p)
         await pool.execute("INSERT INTO daily VALUES((now() AT TIME ZONE 'Asia/Tashkent')::date,1) "
                            "ON CONFLICT(day) DO UPDATE SET chats=daily.chats+1")
@@ -367,18 +375,13 @@ async def start_search(bot: Bot, u: User, with_filter: bool):
         return await send(bot, u.id, "Siz hozir suhbatdasiz.", reply_markup=CHAT)
     if not await subscribed(bot, u):
         return await ask_sub(bot, u)
-    if with_filter and u.points < 1:
-        return await send(bot, u.id, "Ballaringiz tugagan 😔\n\n"
-                          f"Har bir taklif qilgan do'stingiz uchun <b>+{REF_POINTS} ball</b> olasiz. "
-                          f"«{B_REF}» tugmasini bosing.", reply_markup=MENU)
     if u.ref_by and not u.ref_paid:
         u.ref_paid = True
         inviter = await find_user(u.ref_by)
         if inviter:
-            inviter.points += REF_POINTS
             inviter.refs += 1
             await save(u, inviter)
-            await send(bot, inviter.id, f"🎁 Do'stingiz botga qo'shildi! Sizga <b>+{REF_POINTS} ball</b>.")
+            await send(bot, inviter.id, "🎉 Siz taklif qilgan do'stingiz botga qo'shildi!")
     async with match_lock:
         if u.partner:
             return
@@ -500,7 +503,6 @@ async def a_help(m: Message):
                    "/kanal ochir — obunani o'chirish\n"
                    "/user ID — odam haqida\n"
                    "/ban ID, /unban ID — bloklash va ochish\n"
-                   "/ball ID 10 — ball berish\n"
                    "/reset ID — anketani boshidan to'ldirtirish")
 
 
@@ -579,7 +581,7 @@ async def a_broadcast(m: Message, bot: Bot):
     await m.answer("📨 Yuborish boshlandi...")
 
 
-@admin.message(Command("ban", "unban", "user", "ball", "reset"))
+@admin.message(Command("ban", "unban", "user", "reset"))
 async def a_user(m: Message, command: CommandObject, bot: Bot):
     args = (command.args or "").split()
     if not args or not args[0].isdigit():
@@ -592,11 +594,6 @@ async def a_user(m: Message, command: CommandObject, bot: Bot):
         await set_ban(bot, u.id, FOREVER)
     elif c == "unban":
         await set_ban(bot, u.id, 0)
-    elif c == "ball":
-        if len(args) < 2 or not re.fullmatch(r"-?\d{1,6}", args[1]):
-            return await m.answer("Bunday yozing: /ball 123456789 10")
-        u.points = max(0, u.points + int(args[1]))
-        await save(u)
     elif c == "reset":
         await end_chat(bot, u, "Suhbat tugadi.")
         waiting.pop(u.id, None)
@@ -605,7 +602,7 @@ async def a_user(m: Message, command: CommandObject, bot: Bot):
     n = await pool.fetchval("SELECT count(*) FROM reports WHERE target=$1", u.id)
     state = "🔞 18 ga to'lmagan" if u.underage else "⛔️ bloklangan" if u.banned_until > now() else "✅ faol"
     await m.answer(f"ID: <code>{u.id}</code>\n{about(u) if u.step == 'done' else 'Anketa tugallanmagan'}\n"
-                   f"Holati: {state}\nBall: {u.points}, do'stlari: {u.refs}\nShikoyatlar: {n}")
+                   f"Holati: {state}\nTaklif qilgan do'stlari: {u.refs}\nShikoyatlar: {n}")
 
 
 @admin.callback_query(F.data.startswith("ab:"), F.from_user.id == ADMIN_ID)
@@ -656,8 +653,8 @@ async def cb_region(c: CallbackQuery, bot: Bot, u: User):
     if u.step == "region" and i < len(REGIONS):
         u.region, u.step = i, "done"
         await save(u)
-        await send(bot, u.id, f"✅ <b>Tayyor!</b>\n{about(u)}\n\nSizda <b>{u.points} ball</b> bor, "
-                   "ular filtr bilan qidirish uchun kerak. Oddiy qidiruv bepul.", reply_markup=MENU)
+        await send(bot, u.id, f"✅ <b>Tayyor!</b>\n{about(u)}\n\nHammasi bepul. "
+                   "Tasodifiy yoki filtr bilan suhbatdosh qidiring 👇", reply_markup=MENU)
 
 
 @router.message(lambda m, u: u.step != "done")
@@ -828,7 +825,7 @@ async def m_stop(m: Message, bot: Bot, u: User):
 async def m_next(m: Message, bot: Bot, u: User):
     if u.id in waiting:
         return await m.answer("🔎 Suhbatdosh qidiryapman...", reply_markup=WAIT)
-    f = u.use_filter and u.points > 0
+    f = u.use_filter
     await end_chat(bot, u, "Suhbatdosh suhbatni tugatdi.")
     await start_search(bot, u, f)
 
@@ -850,7 +847,7 @@ async def m_filter(m: Message, u: User):
 
 @router.message(F.text == B_ME, idle)
 async def m_me(m: Message, u: User):
-    await m.answer(f"👤 <b>Profilingiz</b>\n\n{about(u)}\nBall: <b>{u.points}</b>\n"
+    await m.answer(f"👤 <b>Profilingiz</b>\n\n{about(u)}\n"
                    f"Taklif qilgan do'stlaringiz: <b>{u.refs}</b>",
                    reply_markup=ikb([("✏️ Anketani o'zgartirish", "refill")]))
 
@@ -860,8 +857,7 @@ async def m_ref(m: Message, u: User):
     link = f"https://t.me/{bot_username}?start=r_{u.code}"
     share = "https://t.me/share/url?" + urlencode(
         {"url": link, "text": "Anonim suhbat boti (18+). Yangi odamlar bilan tanishamiz!"})
-    await m.answer(f"🎁 Har bir do'stingiz uchun <b>+{REF_POINTS} ball</b>.\n"
-                   "Ball do'stingiz anketasini to'ldirib, birinchi marta suhbatdosh qidirganda tushadi.\n\n"
+    await m.answer("👥 Do'stlaringizni chaqiring! Odam qancha ko'p bo'lsa, suhbatdosh shuncha tez topiladi.\n\n"
                    f"Havolangiz:\n{link}\n\nTaklif qilganlaringiz: <b>{u.refs}</b>",
                    reply_markup=ikb([("📤 Do'stlarga yuborish", share)]))
 
@@ -949,7 +945,8 @@ async def on_startup(bot: Bot):
             BotCommand(command="stop", description="Suhbatni tugatish"),
             BotCommand(command="report", description="Shikoyat qilish"),
             BotCommand(command="rules", description="Qoidalar")])
-        await bot.set_my_description(f"{NAME}\n\nYangi odamlar bilan anonim suhbat. Faqat 18 yoshdan kattalar uchun.")
+        await bot.set_my_description(BIO)
+        await bot.set_my_short_description(SHORT_BIO)
     except TelegramAPIError as e:
         log.warning("buyruqlar: %s", e)
     spawn(match_loop(bot))

@@ -487,7 +487,14 @@ async def set_ban(bot: Bot, uid: int, until: int) -> bool:
     u.banned_until = until
     waiting.pop(uid, None)
     u.waiting_since = 0
+    age_block = not until and u.underage
+    if age_block:                          # yoshi noto'g'ri yozilgan: faqat yosh qayta so'raladi
+        u.underage, u.step, u.age = False, "age", None
     await save(u)
+    if not until:
+        await send(bot, uid, "✅ Admin sizni blokdan ochdi.")
+        if age_block:
+            await ask_step(bot, u)
     if until > now():
         await end_chat(bot, u, "Suhbat tugadi.")
         await send(bot, uid, "⛔️ Shikoyatlar sababli siz bloklandingiz.", reply_markup=MENU)
@@ -667,6 +674,10 @@ async def registration(m: Message, bot: Bot, u: User):
         if u.age < MIN_AGE:
             u.underage = True
             await save(u)
+            await send(bot, ADMIN_ID, f"🔞 <code>{u.id}</code> yoshini <b>{u.age}</b> deb yozdi va to'xtatildi.\n"
+                       "Adashgan bo'lsa va 18 dan kattaligini tekshirgan bo'lsangiz, oching. "
+                       "Bot undan yoshini qayta so'raydi.",
+                       reply_markup=ikb([("✅ Blokdan ochish", f"ab:{u.id}:0")]))
             return await m.answer(f"🔞 Kechirasiz, bot faqat {MIN_AGE} yoshdan kattalar uchun.")
         u.step = "region"
         await save(u)
